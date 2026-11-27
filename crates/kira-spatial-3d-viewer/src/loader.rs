@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -49,43 +50,23 @@ pub fn load_mesh_prefix(prefix: &Path) -> Result<MeshData, ViewerError> {
     let meta: K3dMeshMeta = serde_json::from_slice(&fs::read(&json_path)?)?;
     validate_meta(&meta)?;
 
-    let bytes = fs::read(&bin_path)?;
-    validate_layout(&meta, bytes.len() as u64)?;
-
-    let positions = decode_vec3_f32(&bytes, meta.positions_offset, meta.positions_bytes)?;
+    let mut file = File::open(&bin_path)?;
+    validate_layout(&meta, file.metadata()?.len())?;
+    let vertex_count = meta.vertex_count as usize;
+    let positions = read_vec3(&mut file, vertex_count)?;
     let normals = if meta.normals_bytes > 0 {
-        Some(decode_vec3_f32(
-            &bytes,
-            meta.normals_offset,
-            meta.normals_bytes,
-        )?)
+        Some(read_vec3(&mut file, vertex_count)?)
     } else {
         None
     };
-    let indices = decode_u32(&bytes, meta.indices_offset, meta.indices_bytes)?;
-
-    if positions.len() != meta.vertex_count as usize {
-        return Err(ViewerError::Data(
-            "position count does not match metadata".to_string(),
-        ));
-    }
-    if let Some(ns) = &normals
-        && ns.len() != meta.vertex_count as usize
-    {
-        return Err(ViewerError::Data(
-            "normal count does not match metadata".to_string(),
-        ));
-    }
-    if indices.len() != meta.index_count as usize {
-        return Err(ViewerError::Data(
-            "index count does not match metadata".to_string(),
-        ));
+    let mut indices: Vec<u32> = read_block(&mut file, meta.index_count as usize)?;
+    for index in &mut indices {
+        *index = u32::from_le(*index);
     }
 
-    if !indices.len().is_multiple_of(3)
-        || indices
-            .iter()
-            .any(|&index| index as usize >= positions.len())
+    if indices
+        .iter()
+        .any(|&index| index as usize >= positions.len())
     {
         return Err(ViewerError::Data("invalid K3D triangle indices".to_owned()));
     }
@@ -274,96 +255,41 @@ fn validate_layout(meta: &K3dMeshMeta, len: u64) -> Result<(), ViewerError> {
             "k3d size mismatch: expected {idx_end}, got {len}"
         )));
     }
-    if !meta.positions_bytes.is_multiple_of(12)
-        || !meta.normals_bytes.is_multiple_of(12)
-        || !meta.indices_bytes.is_multiple_of(4)
+    let vertex_bytes = u64::from(meta.vertex_count) * 12;
+    if meta.positions_bytes != vertex_bytes
+        || (meta.normals_bytes != 0 && meta.normals_bytes != vertex_bytes)
+        || meta.indices_bytes != u64::from(meta.index_count) * 4
+        || !meta.index_count.is_multiple_of(3)
     {
         return Err(ViewerError::Data(
-            "k3d block sizes are not aligned to element widths".to_string(),
+            "K3D block sizes do not match vertex or triangle counts".to_owned(),
         ));
     }
 
     Ok(())
 }
 
-fn decode_vec3_f32(bytes: &[u8], offset: u64, size: u64) -> Result<Vec<[f32; 3]>, ViewerError> {
-    let s = slice_at(bytes, offset, size)?;
-    if !s.len().is_multiple_of(12) {
-        return Err(ViewerError::Data(
-            "vec3 block size is not a multiple of 12".to_string(),
-        ));
-    }
-
-    #[cfg(target_endian = "little")]
-    let vals: Vec<[f32; 3]> = match bytemuck::try_cast_slice::<u8, [f32; 3]>(s) {
-        Ok(aligned) => aligned.to_vec(),
-        Err(_) => decode_vec3_f32_unaligned(s),
-    };
-
-    #[cfg(target_endian = "big")]
-    let vals: Vec<[f32; 3]> = decode_vec3_f32_unaligned(s);
-
-    if vals.iter().flatten().any(|value| !value.is_finite()) {
-        return Err(ViewerError::Data(
-            "non-finite K3D position or normal".to_owned(),
-        ));
-    }
-    Ok(vals)
+fn read_block<T: bytemuck::Pod>(file: &mut File, count: usize) -> Result<Vec<T>, ViewerError> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(count)
+        .map_err(|error| ViewerError::Data(format!("cannot allocate K3D block: {error}")))?;
+    output.resize(count, T::zeroed());
+    file.read_exact(bytemuck::cast_slice_mut(&mut output))?;
+    Ok(output)
 }
 
-fn decode_u32(bytes: &[u8], offset: u64, size: u64) -> Result<Vec<u32>, ViewerError> {
-    let s = slice_at(bytes, offset, size)?;
-    if !s.len().is_multiple_of(4) {
-        return Err(ViewerError::Data(
-            "u32 block size is not a multiple of 4".to_string(),
-        ));
+fn read_vec3(file: &mut File, count: usize) -> Result<Vec<[f32; 3]>, ViewerError> {
+    let mut values: Vec<[f32; 3]> = read_block(file, count)?;
+    for value in values.iter_mut().flatten() {
+        *value = f32::from_bits(u32::from_le(value.to_bits()));
+        if !value.is_finite() {
+            return Err(ViewerError::Data(
+                "non-finite K3D position or normal".to_owned(),
+            ));
+        }
     }
-
-    #[cfg(target_endian = "little")]
-    let vals: Vec<u32> = match bytemuck::try_cast_slice::<u8, u32>(s) {
-        Ok(aligned) => aligned.to_vec(),
-        Err(_) => s
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .copied()
-            .map(u32::from_le_bytes)
-            .collect(),
-    };
-
-    #[cfg(target_endian = "big")]
-    let vals: Vec<u32> = s
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .copied()
-        .map(u32::from_le_bytes)
-        .collect();
-
-    Ok(vals)
-}
-
-fn decode_vec3_f32_unaligned(s: &[u8]) -> Vec<[f32; 3]> {
-    let mut out = Vec::with_capacity(s.len() / 12);
-    for c in s.as_chunks::<12>().0 {
-        let x = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-        let y = f32::from_le_bytes([c[4], c[5], c[6], c[7]]);
-        let z = f32::from_le_bytes([c[8], c[9], c[10], c[11]]);
-        out.push([x, y, z]);
-    }
-    out
-}
-
-fn slice_at(bytes: &[u8], offset: u64, size: u64) -> Result<&[u8], ViewerError> {
-    let start =
-        usize::try_from(offset).map_err(|_| ViewerError::Data("offset too large".to_string()))?;
-    let len = usize::try_from(size).map_err(|_| ViewerError::Data("size too large".to_string()))?;
-    let end = start
-        .checked_add(len)
-        .ok_or_else(|| ViewerError::Data("slice range overflow".to_string()))?;
-    bytes
-        .get(start..end)
-        .ok_or_else(|| ViewerError::Data("slice out of bounds".to_string()))
+    Ok(values)
 }
 
 fn with_ext(prefix: &Path, ext: &str) -> PathBuf {
