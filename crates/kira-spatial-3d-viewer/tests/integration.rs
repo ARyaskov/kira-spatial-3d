@@ -83,4 +83,15 @@ fn bundle_loading_uses_only_current_manifest_layers() {
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[active].source, current);
     }
+    let generation = dir.path().join("runs/run-new");
+    std::fs::create_dir_all(&generation).unwrap();
+    let published = generation.join(current.file_name().unwrap());
+    std::fs::copy(&current, &published).unwrap();
+    std::fs::write(
+        &manifest,
+        br#"{"artifact_dir":"runs/run-new","files":["polylines.level_0000-0.5.json"]}"#,
+    )
+    .unwrap();
+    let (layers, active) = load_polyline_layers(&manifest).unwrap();
+    assert_eq!(layers[active].source, published);
 }

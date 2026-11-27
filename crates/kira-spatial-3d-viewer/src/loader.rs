@@ -105,6 +105,7 @@ pub fn load_polyline_layer(path: &Path) -> Result<PolylineLayer, ViewerError> {
 
 #[derive(Deserialize)]
 struct BundleIndex {
+    artifact_dir: Option<PathBuf>,
     files: Vec<String>,
 }
 
@@ -127,6 +128,20 @@ pub fn load_polyline_layers(path: &Path) -> Result<(Vec<PolylineLayer>, usize), 
         return Ok((vec![load_polyline_layer(path)?], 0));
     };
     let index: BundleIndex = serde_json::from_slice(&fs::read(manifest)?)?;
+    let directory = if let Some(relative) = index.artifact_dir {
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(ViewerError::Data(
+                "invalid artifact directory in run manifest".to_owned(),
+            ));
+        }
+        directory.join(relative)
+    } else {
+        directory.to_path_buf()
+    };
     let mut layer_paths = Vec::new();
     for name in &index.files {
         if name.starts_with("polylines.") && name.ends_with(".json") {
