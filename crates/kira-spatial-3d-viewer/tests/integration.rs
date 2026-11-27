@@ -95,3 +95,57 @@ fn bundle_loading_uses_only_current_manifest_layers() {
     let (layers, active) = load_polyline_layers(&manifest).unwrap();
     assert_eq!(layers[active].source, published);
 }
+
+#[test]
+fn run_manifest_loads_mesh_and_contours_from_one_generation() {
+    use kira_spatial_3d::{BufferOptions, Mesh, write_k3d_mesh_buffer};
+    use kira_spatial_3d_viewer::loader::load_run;
+
+    let temp = tempdir().unwrap();
+    let root = temp.path();
+    for (name, x, level) in [("run-old", 1.0, 0.2), ("run-current", 2.0, 0.6)] {
+        let path = root.join("runs").join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        let mesh = Mesh::new(
+            vec![[x, 0.0, 0.0], [x, 1.0, 0.0], [x + 1.0, 1.0, 0.0]],
+            vec![[0.0, 0.0, 1.0]; 3],
+            vec![0, 1, 2],
+        )
+        .unwrap();
+        write_k3d_mesh_buffer(
+            &mesh,
+            path.join("mesh"),
+            BufferOptions {
+                write_normals: true,
+            },
+        )
+        .unwrap();
+        std::fs::write(
+            path.join("polylines.level_0000.json"),
+            format!(r#"{{"level":{level},"polylines":[]}}"#),
+        )
+        .unwrap();
+    }
+    let manifest = root.join("run.json");
+    std::fs::write(&manifest, br#"{"artifact_dir":"runs/run-current","files":["mesh.k3d.json","mesh.k3d.bin","polylines.level_0000.json"]}"#).unwrap();
+    let (mesh, layers) = load_run(&manifest).unwrap();
+    assert_eq!(mesh.positions[0][0], 2.0);
+    assert_eq!(layers[0].level, 0.6);
+    assert!(layers[0].source.starts_with(root.join("runs/run-current")));
+
+    // Existing files cannot substitute for a mesh omitted by the manifest.
+    std::fs::write(&manifest, br#"{"artifact_dir":"runs/run-current","files":["mesh.k3d.json","polylines.level_0000.json"]}"#).unwrap();
+    assert!(
+        load_run(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("complete K3D mesh")
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kira-spatial-3d-viewer"))
+        .arg("--run")
+        .arg(&manifest)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("complete K3D mesh"));
+}

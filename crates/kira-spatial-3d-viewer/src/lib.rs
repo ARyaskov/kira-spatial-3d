@@ -18,7 +18,9 @@ pub mod loader;
 pub mod renderer;
 
 use camera::{OrbitCamera, ViewPreset};
-use loader::{compute_bounding_box, load_mesh_prefix, load_polyline_layers};
+use loader::{
+    MeshData, PolylineLayer, compute_bounding_box, load_mesh_prefix, load_polyline_layers, load_run,
+};
 use renderer::Renderer;
 
 #[derive(Debug)]
@@ -64,6 +66,20 @@ pub fn run_viewer(mesh_prefix: &Path, polylines_path: Option<&Path>) -> Result<(
         (Vec::new(), 0)
     };
 
+    run_loaded_viewer(mesh, line_layers, line_idx)
+}
+
+/// Open a complete run by its manifest.
+pub fn run_viewer_from_manifest(path: &Path) -> Result<(), ViewerError> {
+    let (mesh, layers) = load_run(path)?;
+    run_loaded_viewer(mesh, layers, 0)
+}
+
+fn run_loaded_viewer(
+    mesh: MeshData,
+    line_layers: Vec<PolylineLayer>,
+    line_idx: usize,
+) -> Result<(), ViewerError> {
     let bbox = compute_bounding_box(&mesh.positions);
     let mut camera = OrbitCamera::from_bbox(bbox);
     let mut base_z_exaggeration = suggested_z_exaggeration(bbox);

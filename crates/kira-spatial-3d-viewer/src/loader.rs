@@ -127,8 +127,48 @@ pub fn load_polyline_layers(path: &Path) -> Result<(Vec<PolylineLayer>, usize), 
     let Some(manifest) = manifest else {
         return Ok((vec![load_polyline_layer(path)?], 0));
     };
-    let index: BundleIndex = serde_json::from_slice(&fs::read(manifest)?)?;
-    let directory = if let Some(relative) = index.artifact_dir {
+    let (index, directory) = read_bundle_index(&manifest)?;
+    let layer_paths = bundle_layers(&index, &directory)?;
+    if !is_manifest
+        && !layer_paths
+            .iter()
+            .any(|candidate| candidate.file_name() == path.file_name())
+    {
+        return Ok((vec![load_polyline_layer(path)?], 0));
+    }
+    let layers = open_layers(&layer_paths)?;
+    let active = layers
+        .iter()
+        .position(|layer| layer.source.file_name() == path.file_name())
+        .unwrap_or(0);
+    Ok((layers, active))
+}
+
+/// Resolve the K3D mesh and contour layers from one manifest read.
+pub fn load_run(path: &Path) -> Result<(MeshData, Vec<PolylineLayer>), ViewerError> {
+    let (index, directory) = read_bundle_index(path)?;
+    let mesh_prefix = ["mesh", "mesh-preview"]
+        .into_iter()
+        .find(|prefix| {
+            ["k3d.json", "k3d.bin"].into_iter().all(|extension| {
+                index
+                    .files
+                    .iter()
+                    .any(|file| file == &format!("{prefix}.{extension}"))
+            })
+        })
+        .ok_or_else(|| {
+            ViewerError::Data("run manifest does not list a complete K3D mesh".to_owned())
+        })?;
+    let mesh = load_mesh_prefix(&directory.join(mesh_prefix))?;
+    let layers = open_layers(&bundle_layers(&index, &directory)?)?;
+    Ok((mesh, layers))
+}
+
+fn read_bundle_index(path: &Path) -> Result<(BundleIndex, PathBuf), ViewerError> {
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let index: BundleIndex = serde_json::from_slice(&fs::read(path)?)?;
+    let directory = if let Some(relative) = &index.artifact_dir {
         if relative.as_os_str().is_empty()
             || relative
                 .components()
@@ -142,6 +182,10 @@ pub fn load_polyline_layers(path: &Path) -> Result<(Vec<PolylineLayer>, usize), 
     } else {
         directory.to_path_buf()
     };
+    Ok((index, directory))
+}
+
+fn bundle_layers(index: &BundleIndex, directory: &Path) -> Result<Vec<PathBuf>, ViewerError> {
     let mut layer_paths = Vec::new();
     for name in &index.files {
         if name.starts_with("polylines.") && name.ends_with(".json") {
@@ -157,13 +201,10 @@ pub fn load_polyline_layers(path: &Path) -> Result<(Vec<PolylineLayer>, usize), 
             layer_paths.push(directory.join(relative));
         }
     }
-    if !is_manifest
-        && !layer_paths
-            .iter()
-            .any(|candidate| candidate.file_name() == path.file_name())
-    {
-        return Ok((vec![load_polyline_layer(path)?], 0));
-    }
+    Ok(layer_paths)
+}
+
+fn open_layers(layer_paths: &[PathBuf]) -> Result<Vec<PolylineLayer>, ViewerError> {
     let mut layers: Vec<_> = layer_paths
         .iter()
         .map(|path| load_polyline_layer(path))
@@ -173,11 +214,7 @@ pub fn load_polyline_layers(path: &Path) -> Result<(Vec<PolylineLayer>, usize), 
             .total_cmp(&b.level)
             .then_with(|| a.source.cmp(&b.source))
     });
-    let active = layers
-        .iter()
-        .position(|layer| layer.source.file_name() == path.file_name())
-        .unwrap_or(0);
-    Ok((layers, active))
+    Ok(layers)
 }
 
 pub fn compute_bounding_box(points: &[[f32; 3]]) -> BoundingBox {
