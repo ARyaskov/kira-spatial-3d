@@ -3,4 +3,4 @@
 
 # Allow `..` patterns in deterministic match arms over `#[non_exhaustive]`
 # enums (used in CLI manifest mapping).
-msrv = "1.95"
+msrv = "1.100"

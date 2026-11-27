@@ -28,7 +28,7 @@ documented center tie-break.
 
 ## MSRV
 
-The workspace targets **Rust 1.95** (edition 2024).
+The workspace targets **Rust 1.100** (edition 2024).
 
 ## Quick start
 

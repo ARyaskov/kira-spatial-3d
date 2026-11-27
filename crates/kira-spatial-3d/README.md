@@ -17,7 +17,7 @@ mesh, contour, and export artifacts.
 
 ## MSRV
 
-Rust **1.95** (edition 2024).
+Rust **1.100** (edition 2024).
 
 ## Examples
 

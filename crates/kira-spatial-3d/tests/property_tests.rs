@@ -64,7 +64,7 @@ proptest! {
         let vc = mesh.vertices.len() as u32;
         prop_assert!(mesh.indices.iter().all(|&i| i < vc));
         // Every triangle should be non-degenerate index-wise (three distinct vertex ids).
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             prop_assert!(tri[0] != tri[1] && tri[1] != tri[2] && tri[0] != tri[2]);
         }
     }

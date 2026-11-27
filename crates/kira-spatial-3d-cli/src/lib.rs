@@ -316,7 +316,7 @@ fn read_f32le(path: &Path) -> Result<Vec<f32>, CliError> {
     }
 
     let mut values = Vec::with_capacity(bytes.len() / 4);
-    for chunk in bytes.chunks_exact(4) {
+    for chunk in bytes.as_chunks::<4>().0 {
         values.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
     Ok(values)

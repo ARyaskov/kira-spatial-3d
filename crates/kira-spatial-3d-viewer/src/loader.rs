@@ -290,23 +290,23 @@ fn decode_u32(bytes: &[u8], offset: u64, size: u64) -> Result<Vec<u32>, ViewerEr
     let vals: Vec<u32> = match bytemuck::try_cast_slice::<u8, u32>(s) {
         Ok(aligned) => aligned.to_vec(),
         Err(_) => s
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes)
             .collect(),
     };
 
     #[cfg(target_endian = "big")]
-    let vals: Vec<u32> = s
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
+    let vals: Vec<u32> = s.chunks_exact(4).copied().map(u32::from_le_bytes).collect();
 
     Ok(vals)
 }
 
 fn decode_vec3_f32_unaligned(s: &[u8]) -> Vec<[f32; 3]> {
     let mut out = Vec::with_capacity(s.len() / 12);
-    for c in s.chunks_exact(12) {
+    for c in s.as_chunks::<12>().0 {
         let x = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         let y = f32::from_le_bytes([c[4], c[5], c[6], c[7]]);
         let z = f32::from_le_bytes([c[8], c[9], c[10], c[11]]);

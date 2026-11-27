@@ -47,7 +47,7 @@ pub fn write_obj<W: Write>(mesh: &Mesh, w: W, opts: ObjOptions) -> Result<(), Er
         }
     }
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let a = tri[0] + 1;
         let b = tri[1] + 1;
         let c = tri[2] + 1;

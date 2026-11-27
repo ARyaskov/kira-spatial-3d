@@ -59,7 +59,7 @@ pub fn write_ply<W: Write>(mesh: &Mesh, w: W, opts: PlyOptions) -> Result<(), Er
         w.write_all(b"\n")?;
     }
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         writeln!(w, "3 {} {} {}", tri[0], tri[1], tri[2])?;
     }
     Ok(())
