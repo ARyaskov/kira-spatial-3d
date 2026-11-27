@@ -3,7 +3,9 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use crate::export::buffer::{BufferOptions, K3dMeshMeta};
-use crate::mesh::heightmap::HeightmapOptions;
+use crate::mesh::heightmap::{
+    HeightmapOptions, cell_observed, finite_height, observed_normal, prepare_heights,
+};
 use crate::{Error, ScalarField};
 
 /// Stream a heightmap mesh to `<prefix>.k3d.bin` + `<prefix>.k3d.json`.
@@ -30,8 +32,27 @@ pub fn build_heightmap_mesh_to_k3d<P: AsRef<Path>>(
         return Err(Error::IndexOverflow { vertex_count });
     }
 
-    let cell_count = (nx - 1) * (ny - 1);
-    let index_count = cell_count * 6;
+    let heights = prepare_heights(field.values, opts)?;
+    let has_missing = heights.iter().any(|height| !height.is_finite());
+    let nx_u32 = nx as u32;
+    let cell_count = if has_missing {
+        (0..ny - 1)
+            .map(|y| {
+                let a = y as u32 * nx_u32;
+                (0..nx_u32 - 1)
+                    .filter(|&x| {
+                        let a = a + x;
+                        cell_observed(&heights, a, a + 1, a + nx_u32, a + nx_u32 + 1)
+                    })
+                    .count()
+            })
+            .sum()
+    } else {
+        (nx - 1) * (ny - 1)
+    };
+    let index_count = cell_count.checked_mul(6).ok_or(Error::InvalidExportSpec {
+        message: "index count exceeds address space",
+    })?;
     let vertex_count_u32 = u32::try_from(vertex_count).map_err(|_| Error::InvalidExportSpec {
         message: "vertex_count exceeds u32",
     })?;
@@ -75,15 +96,6 @@ pub fn build_heightmap_mesh_to_k3d<P: AsRef<Path>>(
     let bin_path = PathBuf::from(format!("{}.k3d.bin", out_prefix.display()));
     let json_path = PathBuf::from(format!("{}.k3d.json", out_prefix.display()));
 
-    let mut heights = vec![0.0_f32; vertex_count];
-    for y in 0..ny {
-        let row = y * nx;
-        for x in 0..nx {
-            let v = field.values[row + x];
-            heights[row + x] = opts.z_offset + opts.z_scale * v;
-        }
-    }
-
     {
         let file = File::create(&bin_path).map_err(|source| Error::IoContext {
             path: bin_path.clone(),
@@ -98,31 +110,37 @@ pub fn build_heightmap_mesh_to_k3d<P: AsRef<Path>>(
             let row = y * nx;
             for x in 0..nx {
                 let xw = domain.origin_x + x as f32 * domain.step_x;
-                row_buf[x] = [xw, yw, heights[row + x]];
+                row_buf[x] = [xw, yw, finite_height(heights[row + x], opts.z_offset)];
             }
             write_f32_block(&mut w, &row_buf)?;
         }
 
         if buf_opts.write_normals {
             for y in 0..ny {
-                fill_normals_row(
-                    nx,
-                    ny,
-                    domain.step_x,
-                    domain.step_y,
-                    &heights,
-                    y,
-                    &mut row_buf,
-                );
+                if has_missing {
+                    for (x, normal) in row_buf.iter_mut().enumerate() {
+                        *normal = observed_normal(domain, &heights, x, y);
+                    }
+                } else {
+                    fill_normals_row(
+                        nx,
+                        ny,
+                        domain.step_x,
+                        domain.step_y,
+                        &heights,
+                        y,
+                        &mut row_buf,
+                    );
+                }
                 write_f32_block(&mut w, &row_buf)?;
             }
         }
 
         if nx >= 2 && ny >= 2 {
             let cells_per_row = nx - 1;
-            let mut idx_buf = vec![0_u32; cells_per_row * 6];
-            let nx_u32 = nx as u32;
+            let mut idx_buf = Vec::with_capacity(cells_per_row * 6);
             for y in 0..(ny - 1) {
+                idx_buf.clear();
                 let row = y as u32 * nx_u32;
                 let next_row = row + nx_u32;
                 for x in 0..cells_per_row {
@@ -131,13 +149,9 @@ pub fn build_heightmap_mesh_to_k3d<P: AsRef<Path>>(
                     let b = a + 1;
                     let c = next_row + xu;
                     let d = c + 1;
-                    let base = x * 6;
-                    idx_buf[base] = a;
-                    idx_buf[base + 1] = b;
-                    idx_buf[base + 2] = c;
-                    idx_buf[base + 3] = b;
-                    idx_buf[base + 4] = d;
-                    idx_buf[base + 5] = c;
+                    if !has_missing || cell_observed(&heights, a, b, c, d) {
+                        idx_buf.extend_from_slice(&[a, b, c, b, d, c]);
+                    }
                 }
                 write_u32_block(&mut w, &idx_buf)?;
             }

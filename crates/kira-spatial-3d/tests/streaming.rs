@@ -67,3 +67,33 @@ fn streaming_matches_eager_rectangular_grid() {
 fn streaming_matches_eager_medium_grid() {
     run_streaming_vs_eager(32, 32, true);
 }
+
+#[test]
+fn streaming_matches_eager_with_unobserved_cells() {
+    let domain = SpatialDomain::new(3, 2, 0.0, 0.0, 1.0, 1.0).unwrap();
+    let field = ScalarField::new(domain, &[1.0, 2.0, f32::NAN, 3.0, 4.0, f32::NAN]).unwrap();
+    let opts = HeightmapOptions::default();
+    let mesh = build_heightmap_mesh(&field, opts).unwrap();
+    assert_eq!(mesh.indices, [0, 1, 3, 1, 4, 3]);
+    assert!(
+        mesh.vertices
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+    );
+
+    let dir = tempdir().unwrap();
+    let buffer_opts = BufferOptions {
+        write_normals: true,
+    };
+    let (expect_bin, expect_json) =
+        write_k3d_mesh_buffer(&mesh, dir.path().join("eager-mask"), buffer_opts).unwrap();
+    let (actual_bin, actual_json) =
+        build_heightmap_mesh_to_k3d(&field, opts, dir.path().join("stream-mask"), buffer_opts)
+            .unwrap();
+    assert_eq!(fs::read(actual_bin).unwrap(), fs::read(expect_bin).unwrap());
+    assert_eq!(
+        fs::read(actual_json).unwrap(),
+        fs::read(expect_json).unwrap()
+    );
+}

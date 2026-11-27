@@ -35,7 +35,16 @@ pub fn build_heightmap_mesh_mapped(
     field: &ScalarField<'_>,
     spec: HeightMapSpec,
 ) -> Result<Mesh, Error> {
-    let heights = build_heights(field, spec)?;
+    let mut heights = build_heights(field, spec)?;
+    for (height, &value) in heights.iter_mut().zip(field.values) {
+        if !value.is_finite() {
+            *height = f32::NAN;
+        } else if !height.is_finite() {
+            return Err(Error::InvalidHeightSpec {
+                message: "height transform overflowed",
+            });
+        }
+    }
     let height_field = HeightField {
         domain: field.domain,
         heights,

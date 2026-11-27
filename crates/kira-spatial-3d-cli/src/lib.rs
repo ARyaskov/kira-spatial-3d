@@ -162,7 +162,7 @@ pub fn run_manifest(
         let normed_field = ScalarField::new(domain, &normed)?;
         let multi = extract_contours(&normed_field, &contours.levels)?;
         for set in multi.contours {
-            let poly = stitch_contours(
+            let mut poly = stitch_contours(
                 &set,
                 StitchOptions {
                     quantize: kira_spatial_3d::Quantize {
@@ -171,6 +171,10 @@ pub fn run_manifest(
                 },
             )?;
             let metrics: RidgeMetrics = compute_ridge_metrics(&poly);
+            let surface_z = height_spec.z_offset + height_spec.z_scale * set.level;
+            for line in &mut poly.polylines {
+                line.level = surface_z;
+            }
 
             let level_tag = kira_spatial_3d::fmt_f32(set.level, float);
             if manifest.export.write_polylines {
@@ -292,13 +296,21 @@ fn build_normed_and_z(
         })
         .collect::<Vec<f32>>();
 
-    let normed = normalize(
+    let mut normed = normalize(
         &tmp,
         kira_spatial_3d::NormalizeOptions {
             policy: spec.normalization,
         },
     );
-    let z = build_heights(field, spec)?;
+    let mut z = build_heights(field, spec)?;
+    for ((normed, z), value) in normed.iter_mut().zip(&mut z).zip(tmp) {
+        if !value.is_finite() {
+            *normed = f32::NAN;
+            *z = f32::NAN;
+        } else if !z.is_finite() {
+            return Err(CliError::Manifest("height transform overflowed".to_owned()));
+        }
+    }
     Ok((normed, z))
 }
 
