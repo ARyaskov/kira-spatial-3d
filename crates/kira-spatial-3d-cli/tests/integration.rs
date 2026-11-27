@@ -70,14 +70,14 @@ fn run_manifest_scalar_no_contours() {
     let root = dir.path();
 
     let field_path = root.join("delta.f32");
-    write_f32le(&field_path, &[1.0, -1.0, 1.0, -1.0]);
+    write_f32le(&field_path, &[1.0; 16]);
 
     let manifest_path = root.join("manifest.json");
     let manifest = r#"{
   "version": "kira-spatial-manifest/v1",
   "domain": {
-    "nx": 2,
-    "ny": 2,
+    "nx": 4,
+    "ny": 4,
     "origin_x": 0.0,
     "origin_y": 0.0,
     "step_x": 1.0,
@@ -104,6 +104,7 @@ fn run_manifest_scalar_no_contours() {
     "write_obj": false,
     "write_ply": false,
     "write_k3d": true,
+    "preview_bin": 2,
     "write_polylines": true,
     "write_metrics": true,
     "write_metadata": true
@@ -115,7 +116,13 @@ fn run_manifest_scalar_no_contours() {
     let out = read_out_files(&root.join("out"));
 
     let mesh: serde_json::Value = serde_json::from_slice(&out["mesh.k3d.json"]).unwrap();
-    assert_eq!(mesh["index_count"], 6);
+    assert_eq!(mesh["index_count"], 54);
+    let preview: serde_json::Value = serde_json::from_slice(&out["mesh-preview.k3d.json"]).unwrap();
+    assert_eq!(preview["vertex_count"], 4);
+    assert_eq!(preview["index_count"], 6);
+    let position = out["mesh-preview.k3d.bin"][..12].as_chunks::<4>().0;
+    let position: Vec<_> = position.iter().copied().map(f32::from_le_bytes).collect();
+    assert_eq!(position, [0.5, 0.5, 2.0]);
     let run: serde_json::Value = serde_json::from_slice(&out["run.json"]).unwrap();
     assert!(
         run["files"]
@@ -123,12 +130,26 @@ fn run_manifest_scalar_no_contours() {
             .unwrap()
             .contains(&"mesh.k3d.bin".into())
     );
+    assert!(
+        run["files"]
+            .as_array()
+            .unwrap()
+            .contains(&"mesh-preview.k3d.bin".into())
+    );
     assert!(!out["mesh.k3d.bin"].is_empty());
     assert!(!out.contains_key("surface.obj"));
     assert!(!out.contains_key("surface.ply"));
     assert!(out.contains_key("metadata.json"));
     assert!(!out.keys().any(|k| k.starts_with("polylines.level_")));
     assert!(!out.keys().any(|k| k.starts_with("contour_metrics.level_")));
+
+    let mut masked = [1.0; 16];
+    masked[0] = f32::NAN;
+    write_f32le(&field_path, &masked);
+    run_manifest(&manifest_path, true, true).expect("masked run");
+    let out = read_out_files(&root.join("out"));
+    let preview: serde_json::Value = serde_json::from_slice(&out["mesh-preview.k3d.json"]).unwrap();
+    assert_eq!(preview["index_count"], 0);
 }
 
 fn write_f32le(path: &std::path::Path, values: &[f32]) {

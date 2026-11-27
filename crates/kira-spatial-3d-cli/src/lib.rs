@@ -112,6 +112,11 @@ pub fn run_manifest(
     let (normed, z) = build_normed_and_z(&field, height_spec)?;
 
     let z_field = ScalarField::new(domain, &z)?;
+    let preview = manifest
+        .export
+        .preview_bin
+        .map(|bin| height_preview(&z_field, bin))
+        .transpose()?;
     let mesh_options = HeightmapOptions {
         z_scale: 1.0,
         z_offset: 0.0,
@@ -165,6 +170,21 @@ pub fn run_manifest(
             kira_spatial_3d::build_heightmap_mesh_to_k3d(&z_field, mesh_options, prefix, options)?;
         }
         files.extend(["mesh.k3d.json".to_owned(), "mesh.k3d.bin".to_owned()]);
+    }
+
+    if let Some(preview) = preview {
+        kira_spatial_3d::build_heightmap_mesh_to_k3d(
+            &preview.as_view(),
+            mesh_options,
+            out_dir.join("mesh-preview"),
+            kira_spatial_3d::BufferOptions {
+                write_normals: true,
+            },
+        )?;
+        files.extend([
+            "mesh-preview.k3d.json".to_owned(),
+            "mesh-preview.k3d.bin".to_owned(),
+        ]);
     }
 
     let contour_cfg = if no_contours {
@@ -317,6 +337,43 @@ fn map_normalization(norm: ManifestNormalization) -> Normalization {
         ManifestNormalization::RobustZ { clip_z } => Normalization::RobustZ { clip_z },
         ManifestNormalization::Percentile { lo, hi } => Normalization::Percentile { lo, hi },
     }
+}
+
+fn height_preview(
+    field: &ScalarField<'_>,
+    bin: usize,
+) -> Result<kira_spatial_3d::OwnedScalarField, CliError> {
+    let domain = field.domain;
+    if bin < 2 || domain.nx / bin < 2 || domain.ny / bin < 2 {
+        return Err(CliError::Manifest(
+            "preview_bin must be at least 2 and leave two complete blocks on each axis".to_owned(),
+        ));
+    }
+    let offset = (bin - 1) as f32 / 2.0;
+    let preview = SpatialDomain::new(
+        domain.nx / bin,
+        domain.ny / bin,
+        domain.origin_x + offset * domain.step_x,
+        domain.origin_y + offset * domain.step_y,
+        domain.step_x * bin as f32,
+        domain.step_y * bin as f32,
+    )?;
+    let mut values = Vec::with_capacity(preview.len());
+    let area = (bin * bin) as f64;
+    for y in 0..preview.ny {
+        for x in 0..preview.nx {
+            let mut sum = 0.0_f64;
+            for row in y * bin..(y + 1) * bin {
+                let start = row * domain.nx + x * bin;
+                sum += field.values[start..start + bin]
+                    .iter()
+                    .map(|&z| f64::from(z))
+                    .sum::<f64>();
+            }
+            values.push((sum / area) as f32);
+        }
+    }
+    Ok(kira_spatial_3d::OwnedScalarField::new(preview, values)?)
 }
 
 fn build_normed_and_z(

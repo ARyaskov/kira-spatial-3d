@@ -76,6 +76,10 @@ Deterministic file names:
 - `metadata.json`
 - `run.json` lists the artifacts produced by the run.
 - `mesh.k3d.bin` and `mesh.k3d.json` (when `write_k3d` is enabled).
+- `mesh-preview.k3d.bin` and `mesh-preview.k3d.json` (when `preview_bin` is
+  provided). Each preview sample averages a complete square block of mapped
+  heights at its center. Blocks that contain missing data remain holes.
+  The preview can be exported on its own for large slides.
 
 ## Determinism
 
