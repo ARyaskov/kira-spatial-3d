@@ -101,8 +101,9 @@ fn run_manifest_scalar_no_contours() {
   "export": {
     "out_dir": "out",
     "float_decimals": 6,
-    "write_obj": true,
-    "write_ply": true,
+    "write_obj": false,
+    "write_ply": false,
+    "write_k3d": true,
     "write_polylines": true,
     "write_metrics": true,
     "write_metadata": true
@@ -113,11 +114,21 @@ fn run_manifest_scalar_no_contours() {
     run_manifest(&manifest_path, true, true).expect("run");
     let out = read_out_files(&root.join("out"));
 
-    assert!(out.contains_key("surface.obj"));
-    assert!(out.contains_key("surface.ply"));
+    let mesh: serde_json::Value = serde_json::from_slice(&out["mesh.k3d.json"]).unwrap();
+    assert_eq!(mesh["index_count"], 6);
+    let run: serde_json::Value = serde_json::from_slice(&out["run.json"]).unwrap();
+    assert!(
+        run["files"]
+            .as_array()
+            .unwrap()
+            .contains(&"mesh.k3d.bin".into())
+    );
+    assert!(!out["mesh.k3d.bin"].is_empty());
+    assert!(!out.contains_key("surface.obj"));
+    assert!(!out.contains_key("surface.ply"));
     assert!(out.contains_key("metadata.json"));
     assert!(!out.keys().any(|k| k.starts_with("polylines.level_")));
-    assert!(!out.keys().any(|k| k.starts_with("ridge_metrics.level_")));
+    assert!(!out.keys().any(|k| k.starts_with("contour_metrics.level_")));
 }
 
 fn write_f32le(path: &std::path::Path, values: &[f32]) {

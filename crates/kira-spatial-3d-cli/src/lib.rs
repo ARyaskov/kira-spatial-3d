@@ -112,14 +112,14 @@ pub fn run_manifest(
     let (normed, z) = build_normed_and_z(&field, height_spec)?;
 
     let z_field = ScalarField::new(domain, &z)?;
-    let mesh = build_heightmap_mesh(
-        &z_field,
-        HeightmapOptions {
-            z_scale: 1.0,
-            z_offset: 0.0,
-            compute,
-        },
-    )?;
+    let mesh_options = HeightmapOptions {
+        z_scale: 1.0,
+        z_offset: 0.0,
+        compute,
+    };
+    let mesh = (manifest.export.write_obj || manifest.export.write_ply)
+        .then(|| build_heightmap_mesh(&z_field, mesh_options))
+        .transpose()?;
 
     let out_dir = base_dir.join(&manifest.export.out_dir);
     create_dir_all(&out_dir)?;
@@ -129,37 +129,41 @@ pub fn run_manifest(
     };
 
     let mut files = Vec::new();
-    if manifest.export.write_obj {
-        files.push("surface.obj".to_owned());
-        save_obj(
-            &mesh,
-            out_dir.join("surface.obj"),
-            kira_spatial_3d::ObjOptions {
-                float,
-                write_normals: true,
-            },
-        )?;
-    }
-    if manifest.export.write_ply {
-        files.push("surface.ply".to_owned());
-        save_ply(
-            &mesh,
-            out_dir.join("surface.ply"),
-            kira_spatial_3d::PlyOptions {
-                float,
-                write_normals: true,
-            },
-        )?;
+    if let Some(mesh) = &mesh {
+        if manifest.export.write_obj {
+            files.push("surface.obj".to_owned());
+            save_obj(
+                mesh,
+                out_dir.join("surface.obj"),
+                kira_spatial_3d::ObjOptions {
+                    float,
+                    write_normals: true,
+                },
+            )?;
+        }
+        if manifest.export.write_ply {
+            files.push("surface.ply".to_owned());
+            save_ply(
+                mesh,
+                out_dir.join("surface.ply"),
+                kira_spatial_3d::PlyOptions {
+                    float,
+                    write_normals: true,
+                },
+            )?;
+        }
     }
 
     if manifest.export.write_k3d {
-        kira_spatial_3d::write_k3d_mesh_buffer(
-            &mesh,
-            out_dir.join("mesh"),
-            kira_spatial_3d::BufferOptions {
-                write_normals: true,
-            },
-        )?;
+        let options = kira_spatial_3d::BufferOptions {
+            write_normals: true,
+        };
+        let prefix = out_dir.join("mesh");
+        if let Some(mesh) = &mesh {
+            kira_spatial_3d::write_k3d_mesh_buffer(mesh, prefix, options)?;
+        } else {
+            kira_spatial_3d::build_heightmap_mesh_to_k3d(&z_field, mesh_options, prefix, options)?;
+        }
         files.extend(["mesh.k3d.json".to_owned(), "mesh.k3d.bin".to_owned()]);
     }
 
