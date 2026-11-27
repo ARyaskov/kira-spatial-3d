@@ -27,6 +27,38 @@ pub fn write_gltf<P: AsRef<Path>>(
     out_prefix: P,
     opts: GltfOptions,
 ) -> Result<(PathBuf, PathBuf), Error> {
+    mesh.validate()?;
+    let limit = Error::InvalidExportSpec {
+        message: "glTF buffer exceeds 32-bit byte offsets",
+    };
+    let bytes = |count, width| {
+        u32::try_from(count)
+            .ok()
+            .and_then(|count| count.checked_mul(width))
+    };
+    let (Some(positions_bytes), Some(normals_bytes), Some(indices_bytes)) = (
+        bytes(mesh.vertices.len(), 12),
+        bytes(
+            if opts.write_normals {
+                mesh.normals.len()
+            } else {
+                0
+            },
+            12,
+        ),
+        bytes(mesh.indices.len(), 4),
+    ) else {
+        return Err(limit);
+    };
+    let positions_offset = 0_u32;
+    let normals_offset = positions_bytes;
+    let Some(indices_offset) = normals_offset.checked_add(normals_bytes) else {
+        return Err(limit);
+    };
+    let Some(total_bytes) = indices_offset.checked_add(indices_bytes) else {
+        return Err(limit);
+    };
+
     let out_prefix = out_prefix.as_ref();
     if let Some(parent) = out_prefix.parent() {
         std::fs::create_dir_all(parent)?;
@@ -34,19 +66,6 @@ pub fn write_gltf<P: AsRef<Path>>(
 
     let bin_path = PathBuf::from(format!("{}.bin", out_prefix.display()));
     let gltf_path = PathBuf::from(format!("{}.gltf", out_prefix.display()));
-
-    let positions_bytes = mesh.vertices.len() as u32 * 3 * 4;
-    let normals_bytes = if opts.write_normals {
-        mesh.normals.len() as u32 * 3 * 4
-    } else {
-        0
-    };
-    let indices_bytes = mesh.indices.len() as u32 * 4;
-
-    let positions_offset = 0_u32;
-    let normals_offset = positions_offset + positions_bytes;
-    let indices_offset = normals_offset + normals_bytes;
-    let total_bytes = indices_offset + indices_bytes;
 
     {
         let file = File::create(&bin_path)?;

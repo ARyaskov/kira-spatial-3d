@@ -22,6 +22,11 @@ impl Default for ObjOptions {
 
 /// Write ASCII OBJ to a stream.
 pub fn write_obj<W: Write>(mesh: &Mesh, w: W, opts: ObjOptions) -> Result<(), Error> {
+    mesh.validate()?;
+    write_obj_validated(mesh, w, opts)
+}
+
+fn write_obj_validated<W: Write>(mesh: &Mesh, w: W, opts: ObjOptions) -> Result<(), Error> {
     let mut w = w;
     w.write_all(b"# kira-spatial-3d obj v1\n")?;
 
@@ -63,7 +68,8 @@ pub fn write_obj<W: Write>(mesh: &Mesh, w: W, opts: ObjOptions) -> Result<(), Er
 
 /// Save ASCII OBJ to disk.
 pub fn save_obj<P: AsRef<Path>>(mesh: &Mesh, path: P, opts: ObjOptions) -> Result<(), Error> {
+    mesh.validate()?;
     let file = File::create(path)?;
     let writer = BufWriter::new(file);
-    write_obj(mesh, writer, opts)
+    write_obj_validated(mesh, writer, opts)
 }

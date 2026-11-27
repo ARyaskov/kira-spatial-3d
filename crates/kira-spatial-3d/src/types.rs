@@ -137,7 +137,18 @@ impl SpatialDomain {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if self.nx < 2 || self.ny < 2 || self.step_x <= 0.0 || self.step_y <= 0.0 {
+        if self.nx < 2
+            || self.ny < 2
+            || !self.step_x.is_finite()
+            || !self.step_y.is_finite()
+            || self.step_x <= 0.0
+            || self.step_y <= 0.0
+            || !self.origin_x.is_finite()
+            || !self.origin_y.is_finite()
+            || self.nx.checked_mul(self.ny).is_none()
+            || !(self.origin_x + (self.nx - 1) as f32 * self.step_x).is_finite()
+            || !(self.origin_y + (self.ny - 1) as f32 * self.step_y).is_finite()
+        {
             return Err(Error::InvalidDomain {
                 nx: self.nx,
                 ny: self.ny,
@@ -305,22 +316,48 @@ impl Mesh {
         normals: Vec<[f32; 3]>,
         indices: Vec<u32>,
     ) -> Result<Self, Error> {
-        if vertices.len() != normals.len() {
+        let mesh = Self {
+            vertices,
+            normals,
+            indices,
+        };
+        mesh.validate()?;
+        Ok(mesh)
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.vertices.len() != self.normals.len() {
             return Err(Error::LengthMismatch {
-                expected: vertices.len(),
-                got: normals.len(),
+                expected: self.vertices.len(),
+                got: self.normals.len(),
             });
         }
-        if !indices.len().is_multiple_of(3) {
+        if !self.indices.len().is_multiple_of(3) {
             return Err(Error::InvalidMeshTopology {
                 message: "indices length must be a multiple of 3",
             });
         }
-        Ok(Self {
-            vertices,
-            normals,
-            indices,
-        })
+        if self
+            .indices
+            .iter()
+            .any(|&index| index as usize >= self.vertices.len())
+        {
+            return Err(Error::InvalidMeshTopology {
+                message: "triangle index is outside the vertex array",
+            });
+        }
+        if self
+            .vertices
+            .iter()
+            .chain(&self.normals)
+            .flatten()
+            .any(|value| !value.is_finite())
+        {
+            return Err(Error::InvalidMeshTopology {
+                message: "vertex coordinates and normals must be finite",
+            });
+        }
+        Ok(())
     }
 
     #[inline]

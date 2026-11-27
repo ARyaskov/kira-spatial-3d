@@ -40,6 +40,7 @@ pub fn write_k3d_mesh_buffer<P: AsRef<Path>>(
     out_prefix: P,
     opts: BufferOptions,
 ) -> Result<(PathBuf, PathBuf), Error> {
+    mesh.validate()?;
     let out_prefix = out_prefix.as_ref();
     if let Some(parent) = out_prefix.parent() {
         std::fs::create_dir_all(parent)?;

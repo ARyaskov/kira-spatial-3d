@@ -93,3 +93,18 @@ fn auto_backend_repeatability_and_matches_scalar_for_heights() {
     assert_eq!(a1, a2);
     assert_eq!(s, a1);
 }
+
+#[test]
+fn rejects_nonfinite_and_oversized_domains() {
+    use kira_spatial_3d::SpatialDomain;
+    assert!(SpatialDomain::new(2, 2, 0.0, 0.0, f32::NAN, 1.0).is_err());
+    assert!(SpatialDomain::new(2, 2, 0.0, f32::INFINITY, 1.0, 1.0).is_err());
+    assert!(SpatialDomain::new(usize::MAX, 2, 0.0, 0.0, 1.0, 1.0).is_err());
+}
+
+#[test]
+fn rejects_invalid_index_and_nonfinite_geometry() {
+    use kira_spatial_3d::Mesh;
+    assert!(Mesh::new(vec![[0.0; 3]], vec![[0.0; 3]], vec![0, 0, 1]).is_err());
+    assert!(Mesh::new(vec![[f32::NAN; 3]], vec![[0.0; 3]], vec![]).is_err());
+}

@@ -22,6 +22,11 @@ impl Default for PlyOptions {
 
 /// Write ASCII PLY to a stream.
 pub fn write_ply<W: Write>(mesh: &Mesh, w: W, opts: PlyOptions) -> Result<(), Error> {
+    mesh.validate()?;
+    write_ply_validated(mesh, w, opts)
+}
+
+fn write_ply_validated<W: Write>(mesh: &Mesh, w: W, opts: PlyOptions) -> Result<(), Error> {
     let mut w = w;
     let face_count = mesh.indices.len() / 3;
 
@@ -67,7 +72,8 @@ pub fn write_ply<W: Write>(mesh: &Mesh, w: W, opts: PlyOptions) -> Result<(), Er
 
 /// Save ASCII PLY to disk.
 pub fn save_ply<P: AsRef<Path>>(mesh: &Mesh, path: P, opts: PlyOptions) -> Result<(), Error> {
+    mesh.validate()?;
     let file = File::create(path)?;
     let writer = BufWriter::new(file);
-    write_ply(mesh, writer, opts)
+    write_ply_validated(mesh, writer, opts)
 }
