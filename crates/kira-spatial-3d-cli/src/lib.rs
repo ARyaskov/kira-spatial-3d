@@ -128,7 +128,9 @@ pub fn run_manifest(
         decimals: manifest.export.float_decimals,
     };
 
+    let mut files = Vec::new();
     if manifest.export.write_obj {
+        files.push("surface.obj".to_owned());
         save_obj(
             &mesh,
             out_dir.join("surface.obj"),
@@ -139,6 +141,7 @@ pub fn run_manifest(
         )?;
     }
     if manifest.export.write_ply {
+        files.push("surface.ply".to_owned());
         save_ply(
             &mesh,
             out_dir.join("surface.ply"),
@@ -147,6 +150,17 @@ pub fn run_manifest(
                 write_normals: true,
             },
         )?;
+    }
+
+    if manifest.export.write_k3d {
+        kira_spatial_3d::write_k3d_mesh_buffer(
+            &mesh,
+            out_dir.join("mesh"),
+            kira_spatial_3d::BufferOptions {
+                write_normals: true,
+            },
+        )?;
+        files.extend(["mesh.k3d.json".to_owned(), "mesh.k3d.bin".to_owned()]);
     }
 
     let contour_cfg = if no_contours {
@@ -161,7 +175,7 @@ pub fn run_manifest(
 
         let normed_field = ScalarField::new(domain, &normed)?;
         let multi = extract_contours(&normed_field, &contours.levels)?;
-        for set in multi.contours {
+        for (ordinal, set) in multi.contours.into_iter().enumerate() {
             let mut poly = stitch_contours(
                 &set,
                 StitchOptions {
@@ -176,7 +190,8 @@ pub fn run_manifest(
                 line.level = surface_z;
             }
 
-            let level_tag = kira_spatial_3d::fmt_f32(set.level, float);
+            let label = kira_spatial_3d::fmt_f32(set.level, float);
+            let level_tag = format!("{ordinal:04}-{label}");
             if manifest.export.write_polylines {
                 let json_name = format!("polylines.level_{level_tag}.json");
                 let tsv_name = format!("polylines.level_{level_tag}.tsv");
@@ -187,8 +202,8 @@ pub fn run_manifest(
             }
 
             if manifest.export.write_metrics {
-                let json_name = format!("ridge_metrics.level_{level_tag}.json");
-                let tsv_name = format!("ridge_metrics.level_{level_tag}.tsv");
+                let json_name = format!("contour_metrics.level_{level_tag}.json");
+                let tsv_name = format!("contour_metrics.level_{level_tag}.tsv");
                 save_ridge_metrics_json(&metrics, out_dir.join(&json_name))?;
                 save_ridge_metrics_tsv(&metrics, out_dir.join(&tsv_name), TsvOptions { float })?;
                 level_files.push(json_name);
@@ -199,13 +214,15 @@ pub fn run_manifest(
         if contours.levels.len() > 1 && !level_files.is_empty() {
             let index = IndexJson {
                 version: "kira-spatial-3d-cli/index/v1",
-                files: level_files,
+                files: level_files.clone(),
             };
             let f = File::create(out_dir.join("index.json"))?;
             serde_json::to_writer(f, &index)?;
+            files.push("index.json".to_owned());
         }
     }
 
+    files.extend(level_files);
     if manifest.export.write_metadata {
         let contour_meta = contour_cfg.map(|c| ContourMetaInput {
             levels: &c.levels,
@@ -215,7 +232,27 @@ pub fn run_manifest(
         });
         let meta = Spatial3dMetadata::from_specs(domain, height_spec, contour_meta);
         save_metadata_json(&meta, out_dir.join("metadata.json"))?;
+        files.push("metadata.json".to_owned());
     }
+
+    let index = IndexJson {
+        version: "kira-spatial-3d-cli/run/v1",
+        files,
+    };
+    let staging = out_dir.join(format!(".run.{}.tmp", std::process::id()));
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&staging)?;
+    let result = (|| -> Result<(), CliError> {
+        serde_json::to_writer(file, &index)?;
+        std::fs::rename(&staging, out_dir.join("run.json"))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(staging);
+    }
+    result?;
 
     Ok(())
 }

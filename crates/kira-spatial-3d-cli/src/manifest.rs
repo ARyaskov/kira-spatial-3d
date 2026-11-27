@@ -72,6 +72,8 @@ pub struct ManifestExport {
     pub float_decimals: usize,
     pub write_obj: bool,
     pub write_ply: bool,
+    #[serde(default)]
+    pub write_k3d: bool,
     pub write_polylines: bool,
     pub write_metrics: bool,
     pub write_metadata: bool,

@@ -82,6 +82,13 @@ pub fn load_mesh_prefix(prefix: &Path) -> Result<MeshData, ViewerError> {
         ));
     }
 
+    if !indices.len().is_multiple_of(3)
+        || indices
+            .iter()
+            .any(|&index| index as usize >= positions.len())
+    {
+        return Err(ViewerError::Data("invalid K3D triangle indices".to_owned()));
+    }
     let bbox = compute_bounding_box(&positions);
     Ok(MeshData {
         positions,
@@ -115,42 +122,66 @@ pub fn load_polyline_layer(path: &Path) -> Result<PolylineLayer, ViewerError> {
     })
 }
 
+#[derive(Deserialize)]
+struct BundleIndex {
+    files: Vec<String>,
+}
+
+/// Open only the explicitly selected polyline or the recorded layers of a run.
 pub fn load_polyline_layers(path: &Path) -> Result<(Vec<PolylineLayer>, usize), ViewerError> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut candidates = Vec::<PathBuf>::new();
-    for entry in fs::read_dir(dir)? {
-        let p = entry?.path();
-        let name = match p.file_name().and_then(|s| s.to_str()) {
-            Some(v) => v,
-            None => continue,
-        };
-        if name.starts_with("polylines.level_") && name.ends_with(".json") {
-            candidates.push(p);
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let is_manifest = matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("run.json" | "index.json")
+    );
+    let manifest = if is_manifest {
+        Some(path.to_owned())
+    } else {
+        ["run.json", "index.json"]
+            .into_iter()
+            .map(|name| directory.join(name))
+            .find(|candidate| candidate.is_file())
+    };
+    let Some(manifest) = manifest else {
+        return Ok((vec![load_polyline_layer(path)?], 0));
+    };
+    let index: BundleIndex = serde_json::from_slice(&fs::read(manifest)?)?;
+    let mut layer_paths = Vec::new();
+    for name in &index.files {
+        if name.starts_with("polylines.") && name.ends_with(".json") {
+            let relative = Path::new(name);
+            if relative
+                .file_name()
+                .is_none_or(|basename| basename != relative.as_os_str())
+            {
+                return Err(ViewerError::Data(
+                    "invalid polyline filename in run manifest".to_owned(),
+                ));
+            }
+            layer_paths.push(directory.join(relative));
         }
     }
-
-    if candidates.is_empty() {
-        let layer = load_polyline_layer(path)?;
-        return Ok((vec![layer], 0));
-    }
-
-    let mut layers = Vec::<PolylineLayer>::with_capacity(candidates.len());
-    for p in candidates {
-        layers.push(load_polyline_layer(&p)?);
-    }
-    layers.sort_by(|a, b| a.level.total_cmp(&b.level));
-
-    let mut active_idx = 0usize;
-    if let Some(name) = path.file_name().and_then(|s| s.to_str())
-        && let Some((idx, _)) = layers
+    if !is_manifest
+        && !layer_paths
             .iter()
-            .enumerate()
-            .find(|(_, l)| l.source.file_name().and_then(|s| s.to_str()) == Some(name))
+            .any(|candidate| candidate.file_name() == path.file_name())
     {
-        active_idx = idx;
+        return Ok((vec![load_polyline_layer(path)?], 0));
     }
-
-    Ok((layers, active_idx))
+    let mut layers: Vec<_> = layer_paths
+        .iter()
+        .map(|path| load_polyline_layer(path))
+        .collect::<Result<_, _>>()?;
+    layers.sort_by(|a, b| {
+        a.level
+            .total_cmp(&b.level)
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    let active = layers
+        .iter()
+        .position(|layer| layer.source.file_name() == path.file_name())
+        .unwrap_or(0);
+    Ok((layers, active))
 }
 
 pub fn compute_bounding_box(points: &[[f32; 3]]) -> BoundingBox {
@@ -264,16 +295,18 @@ fn decode_vec3_f32(bytes: &[u8], offset: u64, size: u64) -> Result<Vec<[f32; 3]>
     }
 
     #[cfg(target_endian = "little")]
-    let mut vals: Vec<[f32; 3]> = match bytemuck::try_cast_slice::<u8, [f32; 3]>(s) {
+    let vals: Vec<[f32; 3]> = match bytemuck::try_cast_slice::<u8, [f32; 3]>(s) {
         Ok(aligned) => aligned.to_vec(),
         Err(_) => decode_vec3_f32_unaligned(s),
     };
 
     #[cfg(target_endian = "big")]
-    let mut vals: Vec<[f32; 3]> = decode_vec3_f32_unaligned(s);
+    let vals: Vec<[f32; 3]> = decode_vec3_f32_unaligned(s);
 
-    for p in &mut vals {
-        *p = sanitize_point(*p);
+    if vals.iter().flatten().any(|value| !value.is_finite()) {
+        return Err(ViewerError::Data(
+            "non-finite K3D position or normal".to_owned(),
+        ));
     }
     Ok(vals)
 }
@@ -299,7 +332,13 @@ fn decode_u32(bytes: &[u8], offset: u64, size: u64) -> Result<Vec<u32>, ViewerEr
     };
 
     #[cfg(target_endian = "big")]
-    let vals: Vec<u32> = s.chunks_exact(4).copied().map(u32::from_le_bytes).collect();
+    let vals: Vec<u32> = s
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_le_bytes)
+        .collect();
 
     Ok(vals)
 }

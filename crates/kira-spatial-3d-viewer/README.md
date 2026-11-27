@@ -7,13 +7,13 @@ Supported inputs (v1):
 - `<prefix>.k3d.bin`
 - optional `polylines.json`
 
-When `--polylines` points to `polylines.level_*.json`, the viewer auto-loads all sibling
-`polylines.level_*.json` files from the same directory and allows runtime level switching.
+Pass `--polylines out/run.json` to switch between the contour layers recorded
+by that run. A path to an individual polyline file opens that layer directly.
 
 ## Usage
 
 ```bash
-cargo run -p kira-spatial-3d-viewer -- --mesh out/mesh --polylines out/polylines.level_0.5.json
+cargo run -p kira-spatial-3d-viewer -- --mesh out/mesh --polylines out/run.json
 ```
 
 ## Controls

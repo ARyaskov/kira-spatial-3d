@@ -67,3 +67,20 @@ fn bounding_box_is_correct() {
     assert!(b.radius.is_finite());
     assert!(b.radius > 0.0);
 }
+
+#[test]
+fn bundle_loading_uses_only_current_manifest_layers() {
+    use kira_spatial_3d_viewer::loader::load_polyline_layers;
+    let dir = tempfile::tempdir().unwrap();
+    let current = dir.path().join("polylines.level_0000-0.5.json");
+    let stale = dir.path().join("polylines.level_stale.json");
+    std::fs::write(&current, br#"{"level":0.5,"polylines":[]}"#).unwrap();
+    std::fs::write(&stale, br#"{"level":0.9,"polylines":[]}"#).unwrap();
+    let manifest = dir.path().join("run.json");
+    std::fs::write(&manifest, br#"{"files":["polylines.level_0000-0.5.json"]}"#).unwrap();
+    for entry in [&manifest, &current] {
+        let (layers, active) = load_polyline_layers(entry).unwrap();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[active].source, current);
+    }
+}

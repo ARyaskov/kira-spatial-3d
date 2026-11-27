@@ -39,6 +39,7 @@ File: `manifest.json`
     "float_decimals": 6,
     "write_obj": true,
     "write_ply": true,
+    "write_k3d": true,
     "write_polylines": true,
     "write_metrics": true,
     "write_metadata": true
@@ -70,10 +71,11 @@ Contours are extracted on the normalized field (before final `z_scale`/`z_offset
 
 Deterministic file names:
 - `surface.obj`, `surface.ply`
-- `polylines.level_<L>.json` / `polylines.level_<L>.tsv`
-- `ridge_metrics.level_<L>.json` / `ridge_metrics.level_<L>.tsv`
+- `polylines.level_<ID>-<L>.json` / `polylines.level_<ID>-<L>.tsv`
+- `contour_metrics.level_<ID>-<L>.json` / `contour_metrics.level_<ID>-<L>.tsv`
 - `metadata.json`
-- `index.json` (when multiple contour levels are emitted)
+- `run.json` lists the artifacts produced by the run.
+- `mesh.k3d.bin` and `mesh.k3d.json` (when `write_k3d` is enabled).
 
 ## Determinism
 
