@@ -28,7 +28,7 @@ pub enum ViewerError {
     Io(std::io::Error),
     Json(serde_json::Error),
     Data(String),
-    Surface(wgpu::SurfaceError),
+    Surface(String),
     EventLoop(String),
 }
 

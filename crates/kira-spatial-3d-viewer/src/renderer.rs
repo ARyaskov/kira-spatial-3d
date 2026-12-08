@@ -8,6 +8,8 @@ use crate::loader::{MeshData, PolylineLayer};
 
 pub struct Renderer<'w> {
     surface: wgpu::Surface<'w>,
+    instance: wgpu::Instance,
+    window: &'w Window,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
@@ -56,28 +58,24 @@ impl<'w> Renderer<'w> {
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window)
-            .map_err(|e| ViewerError::Data(format!("surface creation failed: {e}")))?;
+            .map_err(|e| ViewerError::Surface(e.to_string()))?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
+                ..Default::default()
             })
             .await
-            .ok_or_else(|| ViewerError::Data("no suitable GPU adapter found".to_string()))?;
+            .map_err(|e| ViewerError::Data(format!("no suitable GPU adapter found: {e}")))?;
         let required_limits = adapter.limits();
 
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: Some("kira-spatial-3d-viewer device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits,
-                    memory_hints: wgpu::MemoryHints::default(),
-                },
-                None,
-            )
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("kira-spatial-3d-viewer device"),
+                required_limits,
+                ..Default::default()
+            })
             .await
             .map_err(|e| ViewerError::Data(format!("request_device failed: {e}")))?;
 
@@ -86,8 +84,9 @@ impl<'w> Renderer<'w> {
             .formats
             .iter()
             .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+            .find(wgpu::TextureFormat::has_srgb_suffix)
+            .or_else(|| caps.formats.first().copied())
+            .ok_or_else(|| ViewerError::Surface("no supported surface format".to_string()))?;
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -95,6 +94,7 @@ impl<'w> Renderer<'w> {
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
+            color_space: wgpu::SurfaceColorSpace::Auto,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
@@ -139,8 +139,8 @@ impl<'w> Renderer<'w> {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("surface pipeline layout"),
-            bind_group_layouts: &[&bind_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_layout)],
+            immediate_size: 0,
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -156,7 +156,7 @@ impl<'w> Renderer<'w> {
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[
-                    wgpu::VertexBufferLayout {
+                    Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<[f32; 3]>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &[wgpu::VertexAttribute {
@@ -164,8 +164,8 @@ impl<'w> Renderer<'w> {
                             shader_location: 0,
                             format: wgpu::VertexFormat::Float32x3,
                         }],
-                    },
-                    wgpu::VertexBufferLayout {
+                    }),
+                    Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<[f32; 3]>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &[wgpu::VertexAttribute {
@@ -173,7 +173,7 @@ impl<'w> Renderer<'w> {
                             shader_location: 1,
                             format: wgpu::VertexFormat::Float32x3,
                         }],
-                    },
+                    }),
                 ],
             },
             fragment: Some(wgpu::FragmentState {
@@ -197,13 +197,13 @@ impl<'w> Renderer<'w> {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -219,7 +219,7 @@ impl<'w> Renderer<'w> {
                 module: &line_shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<[f32; 3]>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &[wgpu::VertexAttribute {
@@ -227,7 +227,7 @@ impl<'w> Renderer<'w> {
                         shader_location: 0,
                         format: wgpu::VertexFormat::Float32x3,
                     }],
-                }],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &line_shader,
@@ -250,13 +250,13 @@ impl<'w> Renderer<'w> {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState::default(),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -301,6 +301,8 @@ impl<'w> Renderer<'w> {
 
         Ok(Self {
             surface,
+            instance,
+            window,
             device,
             queue,
             config,
@@ -360,15 +362,27 @@ impl<'w> Renderer<'w> {
     }
 
     pub fn render(&mut self) -> Result<(), ViewerError> {
-        let frame = match self.surface.get_current_texture() {
-            Ok(v) => v,
-            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+        use wgpu::CurrentSurfaceTexture;
+
+        let (frame, suboptimal) = match self.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(frame) => (frame, false),
+            CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
+            CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(()),
+            CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
-                self.surface
-                    .get_current_texture()
-                    .map_err(ViewerError::Surface)?
+                return Ok(());
             }
-            Err(e) => return Err(ViewerError::Surface(e)),
+            CurrentSurfaceTexture::Lost => {
+                self.surface = self
+                    .instance
+                    .create_surface(self.window)
+                    .map_err(|e| ViewerError::Surface(e.to_string()))?;
+                self.surface.configure(&self.device, &self.config);
+                return Ok(());
+            }
+            CurrentSurfaceTexture::Validation => {
+                return Err(ViewerError::Surface("frame validation failed".to_string()));
+            }
         };
 
         let view = frame
@@ -386,6 +400,7 @@ impl<'w> Renderer<'w> {
                 label: Some("main pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -407,6 +422,7 @@ impl<'w> Renderer<'w> {
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
 
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
@@ -429,7 +445,10 @@ impl<'w> Renderer<'w> {
         }
 
         self.queue.submit(Some(encoder.finish()));
-        frame.present();
+        self.queue.present(frame);
+        if suboptimal {
+            self.surface.configure(&self.device, &self.config);
+        }
         Ok(())
     }
 
@@ -481,6 +500,7 @@ impl<'w> Renderer<'w> {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
+            texture_binding_view_dimension: None,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],

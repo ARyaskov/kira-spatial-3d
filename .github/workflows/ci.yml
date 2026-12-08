@@ -58,6 +58,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Install viewer font dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libfreetype-dev
       - uses: Swatinem/rust-cache@v2.9.3
       - name: Clippy (workspace, all features)
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings

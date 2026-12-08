@@ -19,8 +19,15 @@ name = "kira-spatial-3d-viewer"
 path = "src/main.rs"
 
 [dependencies]
-wgpu = "24"
-winit = "0.29"
+wgpu = "31"
+# Use Fontconfig and FreeType for Wayland title bars.
+winit = { version = "0.29", default-features = false, features = [
+    "rwh_06",
+    "x11",
+    "wayland",
+    "wayland-dlopen",
+    "wayland-csd-adwaita-crossfont",
+] }
 bytemuck = { workspace = true, features = ["derive"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
